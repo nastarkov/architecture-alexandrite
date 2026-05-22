@@ -1,0 +1,41 @@
+@startuml
+title MES dashboard cache flow
+
+actor Operator
+participant "MES Frontend" as Frontend
+participant "MES API" as API
+database "Redis Cache" as Redis
+database "MES DB" as DB
+queue "RabbitMQ" as RabbitMQ
+
+== Read orders list ==
+
+Operator -> Frontend: Open MES dashboard
+Frontend -> API: GET /orders?status={status}&page={page}
+API -> Redis: GET mes:orders:status:{status}:page:{page}
+
+alt Cache hit
+    Redis --> API: Cached orders list
+    API --> Frontend: 200 OK + orders list
+    Frontend --> Operator: Display orders list
+else Cache miss
+    Redis --> API: Cache miss
+    API -> DB: SELECT orders WHERE status = {status}\nORDER BY created_at DESC LIMIT ...
+    DB --> API: Orders list
+    API -> Redis: SET mes:orders:status:{status}:page:{page}\nTTL 30-60 sec
+    API --> Frontend: 200 OK + orders list
+    Frontend --> Operator: Display orders list
+end
+
+== Update order status ==
+
+Operator -> Frontend: Start processing order
+Frontend -> API: PATCH /orders/{orderId}/status
+API -> DB: UPDATE order SET status = {newStatus}
+DB --> API: Update successful
+API -> Redis: Invalidate related cache keys
+API -> RabbitMQ: Publish OrderStatusChanged event
+API --> Frontend: 200 OK
+Frontend --> Operator: Order status updated
+
+@enduml
